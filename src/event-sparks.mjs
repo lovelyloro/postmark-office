@@ -590,19 +590,52 @@ export function recountingInvitation(r) {
     };
   }
   const sparks = (r.sparks ?? []).map(String);
+  const stands = Array.isArray(r.as_it_stands) ? r.as_it_stands.filter(Boolean) : [];
   return {
     event: r.id, title: r.title ?? null, sparks, host: r.host, completed_at: r.completed_at,
     cause: `your event "${r.title ?? r.id}" ended and became ${sparks.length === 1 ? `the spark ${sparks[0]}` : `${sparks.length} sparks, one per room: ${listed(sparks)}`}; ${sparks.length === 1 ? "its recounting is" : "each is recounted from"} your invitation's words (or its title) — write what actually happened`,
-    act: `world_leave_mark { slug: "${leaf(sparks[0])}", amend: true, … } — ${sparks.length === 1 ? "the spark" : "each spark"} as it stands, with properties: { recounting: "<what happened>" }`,
+    act: `world_leave_mark { slug: "${leaf(sparks[0])}", amend: true, … } — ${sparks.length === 1 ? "the spark" : "each spark"} as it stands${stands.length ? " (as_it_stands below: every field it holds, sent back whole)" : ""}, with properties: { recounting: "<what happened>" }${stands.length ? "; an amendment replaces the whole mark, so a field left out is deleted" : ""}`,
+    ...(stands.length ? { as_it_stands: stands } : {}),
   };
 }
 
+// ── A STAKED EVENT'S SPARKS, AS THEY STAND ───────────────────────────────────
+//
+// The same ask, the same hole: a staked event's sparks are public, but no read hands back their spark properties (the world's
+// focus and investigate answer a spark's body and frame, never its recounting, rooms or present), and the amend that answers the
+// ask replaces the whole mark. These are public records, so they are read through the read pen like the ask itself. Which
+// version: the host's own newest waiting declaration (pending, or held for review) if there is one, else the published mark —
+// the order Carry's ruled shape reads kept fields from (POS-1322). A failed read costs only the copies, never the ask.
+export const STAKED_SPARK_COPIES_SQL = `SELECT DISTINCT ON (x.slug) x.slug, x.body, x.geometry, x.data
+  FROM (
+    SELECT c.slug, c.body, c.geometry, c.data, 0 AS pri, c.submitted_at AS t
+      FROM claims c WHERE c.slug = ANY($1) AND c.claimant = ANY($2) AND c.status IN ('pending', 'held_review')
+    UNION ALL
+    SELECT m.slug, m.body, m.geometry, m.data, 1 AS pri, NULL::timestamptz AS t
+      FROM marks m WHERE m.slug = ANY($1) AND m.status = 'standing'
+  ) x
+  ORDER BY x.slug, x.pri, x.t DESC NULLS LAST`;
+
+/** The invitations' sparks, each as it stands (`read(ids, hosts)` → rows of STAKED_SPARK_COPIES_SQL), attached in each row's own order. */
+export async function withStakedCopies(rows, read, { own = null } = {}) {
+  const ids = [...new Set(rows.flatMap((r) => (r.sparks ?? []).map(String)))];
+  if (!ids.length) return rows;
+  let found;
+  try { found = await read(ids, [...new Set(rows.map((r) => String(r.host)))]); } catch { return rows; }
+  const bySlug = new Map((found ?? []).map((f) => [String(f.slug), f]));
+  return rows.map((r) => {
+    const stands = (r.sparks ?? []).map((id) => draftAsItStands(bySlug.get(String(id)), { own })).filter(Boolean);
+    return stands.length ? { ...r, as_it_stands: stands } : r;
+  });
+}
+
 /** A staked event's invitations waiting on these residents (`handles`, the hosts), newest completion first. `q` is a client or pool. */
-export async function recountingsAwaitingVia(q, handles) {
+export async function recountingsAwaitingVia(q, handles, { own = null } = {}) {
   const list = [...(handles ?? [])].map(String);
   if (!list.length) return [];
   const { rows } = await q.query(RECOUNTINGS_AWAITING_SQL, [list]);
-  return rows.map(recountingInvitation);
+  const copied = await withStakedCopies(rows, async (ids, hosts) => (await q.query(STAKED_SPARK_COPIES_SQL, [ids, hosts])).rows, { own });
+  return copied.map(recountingInvitation);
 }
 
 /**
@@ -638,15 +671,15 @@ export async function recountingsAwaitingAtOffice(handles, { env = process.env }
   const pen = await import("./world2-pen.mjs");
   const list = [...(handles ?? [])].map(String);
   if (!list.length) return [];
-  const staked = await pen.officeRead((q) => recountingsAwaitingVia(q, list), { env });
+  // the spark class's own property names, so a spark handed back carries only what the door takes; unreadable law: the
+  // bookkeeping and core-field filter alone (draftAsItStands § own)
+  let own = null;
+  try { own = Object.keys((await import("./world-classes.mjs")).classOwnProperties(SPARK_CLASS) ?? {}); } catch { own = null; }
+  const staked = await pen.officeRead((q) => recountingsAwaitingVia(q, list, { own }), { env });
   const free = (await pen.officeRead((q) => q.query(FREE_COMPLETED_SQL, [list]), { env })).rows;
   // a draft is visible only under its household's own keys — the household the host's own acts file drafts in (world2-claims §
   // claimHouseholdFor, the one the completion wrote them under); the write pen is the one that declares them (it writes nothing here)
   const { claimHouseholdFor } = await import("./world2-claims.mjs");
-  // the spark class's own property names, so a draft handed back carries only what the door takes; unreadable law: the
-  // bookkeeping and core-field filter alone (draftAsItStands § own)
-  let own = null;
-  try { own = Object.keys((await import("./world-classes.mjs")).classOwnProperties(SPARK_CLASS) ?? {}); } catch { own = null; }
   const drafted = await draftRecountingsVia(free, async (host, ids) =>
     pen.officeWrite(async (q) => (await q.query(EVENT_DRAFTS_SQL, [[host], ids])).rows, { household: await claimHouseholdFor({ actor: host }, env), env }), { own });
   return [...staked, ...drafted.map(recountingInvitation)]

@@ -111,8 +111,42 @@ test("end to end, pure: the waiting drafts ride the invitation as they stand, in
   assert.equal(inv.as_it_stands[0].amend, true, "each copy is itself an amend: it can be sent as it is with the recounting changed");
 });
 
-test("the staked event's invitation is unchanged (its sparks are published; amend: true was already there)", () => {
+test("the staked event's invitation, with nothing read back, is as it was (amend: true was already there)", () => {
   const inv = S.recountingInvitation({ id: "hosty/tea", title: "Tea", host: "hosty", completed_at: "x", sparks: ["hosty/tea"] });
-  assert.match(inv.act, /^world_leave_mark \{ slug: "tea", amend: true, … \}/);
+  assert.match(inv.act, /^world_leave_mark \{ slug: "tea", amend: true, … \} — the spark as it stands, with properties: \{ recounting: "<what happened>" \}$/);
   assert.equal("as_it_stands" in inv, false);
+});
+
+// A STAKED event's sparks are public, yet no read hands back their properties either (the world's focus answers body and frame).
+const stakedRow = (sparks) => ({ id: "hosty/tea", title: "Tea", host: "hosty", completed_at: "x", sparks });
+const published = (slug, over = {}) => ({ slug, body: "Tea", geometry: { slug, at: { x: 10, y: 20 }, extent: { w: 30, h: 4 } },
+  data: { kind: "spark", by: "hosty", recounting: "tea and talk", event: "hosty/tea", experienced_at: "2026-11-21T22:00:00.000Z", rooms: [`t1-${slug}`], present: ["hh:a"], _act_id: "9" }, ...over });
+
+test("a staked event's sparks ride the invitation as they stand, in the collection's order, read once for every row", async () => {
+  const asked = [];
+  const rows = [stakedRow(["hosty/tea", "hosty/tea-2"]), { ...stakedRow(["hosty/brunch"]), id: "hosty/brunch" }];
+  const out = await S.withStakedCopies(rows, async (ids, hosts) => { asked.push([ids, hosts]); return [published("hosty/tea-2"), published("hosty/tea"), published("hosty/brunch")]; }, { own: OWN });
+  assert.deepEqual(asked, [[["hosty/tea", "hosty/tea-2", "hosty/brunch"], ["hosty"]]], "one read for all");
+  assert.deepEqual(out[0].as_it_stands.map((c) => c.slug), ["tea", "tea-2"], "the row's own order, not the read's");
+  assert.deepEqual(out[0].as_it_stands[0].properties.present, ["hh:a"]);
+  assert.equal("_act_id" in out[0].as_it_stands[0].properties, false);
+  const inv = S.recountingInvitation(out[0]);
+  assert.match(inv.act, /as_it_stands below: every field it holds, sent back whole.*an amendment replaces the whole mark/);
+  assert.deepEqual(inv.as_it_stands, out[0].as_it_stands);
+});
+
+test("a staked copy that cannot be read costs only the copy: a missing spark, a frameless one, or a failed read leaves the ask as it was", async () => {
+  const rows = [stakedRow(["hosty/tea", "hosty/gone"])];
+  const partial = await S.withStakedCopies(rows, async () => [published("hosty/tea", { geometry: {} })], { own: OWN });
+  assert.deepEqual(partial, rows, "no frame, no copy; a spark the read did not find, no copy");
+  const failed = await S.withStakedCopies(rows, async () => { throw new Error("the store is down"); }, { own: OWN });
+  assert.deepEqual(failed, rows, "a failed read never takes the ask with it");
+  assert.deepEqual(await S.withStakedCopies([], async () => { throw new Error("never asked"); }), []);
+});
+
+test("the staked copies' read prefers the host's own waiting declaration, then the published mark", () => {
+  const sql = S.STAKED_SPARK_COPIES_SQL;
+  assert.match(sql, /FROM claims c WHERE c\.slug = ANY\(\$1\) AND c\.claimant = ANY\(\$2\) AND c\.status IN \('pending', 'held_review'\)/);
+  assert.match(sql, /FROM marks m WHERE m\.slug = ANY\(\$1\) AND m\.status = 'standing'/);
+  assert.match(sql, /ORDER BY x\.slug, x\.pri, x\.t DESC NULLS LAST/, "waiting (pri 0) before published (pri 1), the newest waiting first");
 });
