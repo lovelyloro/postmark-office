@@ -150,3 +150,12 @@ test("the staked copies' read prefers the host's own waiting declaration, then t
   assert.match(sql, /FROM marks m WHERE m\.slug = ANY\(\$1\) AND m\.status = 'standing'/);
   assert.match(sql, /ORDER BY x\.slug, x\.pri, x\.t DESC NULLS LAST/, "waiting (pri 0) before published (pri 1), the newest waiting first");
 });
+
+// Rivet's review of office #1310 (non-blocking): the needs-you `part` field's description named every pageable part but the host's ask.
+// It now names each NEEDS_PARTS key, so the card can't drift from the parts a page can walk. Fails at 33015740.
+test("needs-you's part field names every part a page can walk, recountings_awaiting included", async () => {
+  const { HOUSEHOLD_READ_FIELDS } = await import("../src/household-apex.mjs");
+  const { NEEDS_PARTS } = await import("../src/household-read-page.mjs");
+  const said = HOUSEHOLD_READ_FIELDS["needs-you"].part.description;
+  for (const part of Object.keys(NEEDS_PARTS)) assert.ok(said.split(/[\s:|]+/).includes(part), `the part field doesn't name ${part}`);
+});
