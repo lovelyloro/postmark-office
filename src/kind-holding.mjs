@@ -232,23 +232,25 @@ export function holderWordOf({ payload = {}, klass, classProperty, extendsOf, am
   // (holderRecordRefusal, from world.mjs § journalLeaveMark), where the earlier version is in hand.
   if (!amending && (out.capacity !== undefined || out.open !== undefined) && !law.holder)
     throw bounce(422, "capacity and open belong to a holder", "add holder: true, or leave them off: a thing holds nothing unless its maker says so");
-  if (out.accepts !== undefined && !law.holder)
+  if (!amending && out.accepts !== undefined && !law.holder)
     throw bounce(422, "accepts belongs to a holder", "add holder: true, or leave it off: a thing holds nothing unless its maker says so");
   return wordsOf(out);
 }
 
 /**
- * The same holder rule over a WHOLE record, for an amend after its carry (postmark#5105): capacity or open on a
+ * The same holder rule over a WHOLE record, for an amend after its carry (postmark#5105): capacity, open or accepts (POS-1422) on a
  * record that does not hold is refused with holderWordOf's own sentence. Answers the refusal or null.
  */
 export function holderRecordRefusal({ record, klass, classProperty, extendsOf = null }) {
-  if (!record || (record.capacity === undefined && record.open === undefined)) return null;
+  if (!record || (record.capacity === undefined && record.open === undefined && record.accepts === undefined)) return null;
   // the same reach as holderWordOf: a thing's holding word. A chest holds by its class (isHolderMark), and a class
   // outside thing never wrote these fields at the leave door, so neither is judged here.
   if (klass == null || klass === "chest") return null;
   if (extendsOf && !lineageOf(klass, extendsOf).includes("thing")) return null;
   const law = holdingOf({ mark: record, className: klass, classProperty });
   if (law.holder) return null;
+  if (record.capacity === undefined && record.open === undefined)
+    return { code: 422, defect: "accepts belongs to a holder", hint: "add holder: true, or leave it off: a thing holds nothing unless its maker says so" };
   return { code: 422, defect: "capacity and open belong to a holder", hint: "add holder: true, or leave them off: a thing holds nothing unless its maker says so" };
 }
 

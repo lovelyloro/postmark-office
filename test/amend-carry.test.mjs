@@ -178,3 +178,19 @@ test("foldedRecord: the published fold's own id and plumbing never carry", async
   assert.deepEqual(r, { by: "umber", kind: "thing", portable: "false" });
   assert.equal(foldedRecord(null), null);
 });
+
+test("a lock's accepts list (POS-1422) is kept like any authored field, and a sent [] is a value, not a deletion", async () => {
+  const LOCK = { ...QUERN, holder: "true", accepts: ["umber/the-brass-key"] };
+  const kept = carryAmendment({ sent: amend({ body: "a new body" }), earlier: LOCK });
+  assert.deepEqual(kept.declaration.accepts, ["umber/the-brass-key"]);
+  assert.ok(kept.kept.includes("accepts"));
+  const emptied = carryAmendment({ sent: amend({ body: "x", accepts: [] }), earlier: LOCK });
+  assert.deepEqual(emptied.declaration.accepts, [], "[] is the empty allow-list, a different policy from an absent accepts");
+  const cleared = carryAmendment({ sent: amend({ body: "x" }), earlier: LOCK, clear: ["accepts"] });
+  assert.equal(cleared.declaration.accepts, undefined);
+  const { holderRecordRefusal } = await import("../src/kind-holding.mjs");
+  const sovereign = () => ({ tier: "sovereign" }); // the thing law's holder, open and accepts are the maker's own word
+  const refused = holderRecordRefusal({ record: { kind: "thing", body: "x", accepts: ["a/b"] }, klass: "thing", classProperty: sovereign });
+  assert.equal(refused?.defect, "accepts belongs to a holder");
+  assert.equal(holderRecordRefusal({ record: { kind: "thing", body: "x", holder: "true", accepts: ["a/b"] }, klass: "thing", classProperty: sovereign }), null);
+});
