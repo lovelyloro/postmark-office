@@ -48,7 +48,9 @@ import { AS_TOWN, LAW_TIER, TOWN, TOWN_HANDS } from "./town-stance.mjs";
 
 export const REPAIR_ACTS = Object.freeze(["amend", "withdraw"]);
 /** The amend's own fields, the ones a resident's amend sends (leave-mark's), less the stake and the actor. */
-export const REPAIR_AMEND_FIELDS = Object.freeze(["body", "kind", "class", "at", "extent", "points", "slot", "value", "parent_id", "image"]);
+// `clear` (postmark#5105, Carry): an amend now KEEPS what it does not send, so a repair that means to remove a field
+// (a bad picture, a stray line) names it in clear, as a resident's own amend does. Omitting it no longer removes it.
+export const REPAIR_AMEND_FIELDS = Object.freeze(["body", "kind", "class", "at", "extent", "points", "slot", "value", "parent_id", "image", "clear"]);
 
 const bounce = (code, defect, hint) => Object.assign(new Error(defect), { code, defect, hint });
 
